@@ -69,4 +69,19 @@ public class MechData : UnitDataBase
 
     /// <summary>現在の残りAP。攻撃で全消費され、ターン開始時に MaxAP まで回復する</summary>
     public int CurrentAP = 3;
+
+    /// <summary>旋回性能の基本値（1〜10スケール。高いほど小回りが利く）</summary>
+    public float BaseTurnRate = 5f;
+
+    /// <summary>移動速度の基本値（ワールド単位/ターン）</summary>
+    public float BaseSpeed = 3f;
+
+    /// <summary>前ターンから引き継がれた慣性量（0以上の実数）</summary>
+    public float CurrentMomentum = 0f;
+
+    /// <summary>このターンにすでに移動を行ったか</summary>
+    public bool HasMoved = false;
+
+    /// <summary>ユニットが向いている方向（Y軸回転、度数法）。0=+Z方向、180=-Z方向</summary>
+    public float FacingAngle = 0f;
 }

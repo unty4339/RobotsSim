@@ -72,7 +72,16 @@ public class BattleUIManager
         else
             _apText.text = string.Empty;
 
-        _hintText.text = isPlayerTurn ? "▶  敵をクリックして攻撃" : string.Empty;
+        _hintText.text = string.Empty;
+    }
+
+    /// <summary>
+    /// ヒントテキストを手動で更新する。移動・攻撃フェーズに応じてBattleControllerから呼び出す
+    /// </summary>
+    public void SetHintText(string text)
+    {
+        if (_hintText != null)
+            _hintText.text = text;
     }
 
     /// <summary>

@@ -29,12 +29,18 @@ public class BattleManager
     }
 
     /// <summary>
-    /// ターン開始処理を行う。現在ユニットのAPを最大値まで回復させる
+    /// ターン開始処理を行う。APを最大値まで回復し、移動フラグをリセットする。
+    /// 前ターンに移動しなかった場合は慣性もリセットする
     /// </summary>
     public void BeginUnitTurn()
     {
         if (GetCurrentUnit() is MechData mech)
+        {
+            if (!mech.HasMoved)
+                mech.CurrentMomentum = 0f;
             mech.CurrentAP = mech.MaxAP;
+            mech.HasMoved  = false;
+        }
     }
 
     /// <summary>
@@ -66,6 +72,25 @@ public class BattleManager
             _queue.RemoveUnit(targetID);
 
         return result;
+    }
+
+    /// <summary>
+    /// 指定ユニットの移動を確定させる。位置・向き・慣性・移動済みフラグを更新する
+    /// </summary>
+    /// <param name="unitID">移動させるユニットのID</param>
+    /// <param name="worldDest">移動先ワールド座標（Y成分は現在値を維持）</param>
+    /// <param name="newFacingAngle">移動後の向き（度数法、Y軸回転）</param>
+    /// <param name="newMomentum">次ターンへ引き継ぐ慣性量</param>
+    public void ExecuteMove(string unitID, UnityEngine.Vector3 worldDest, float newFacingAngle, float newMomentum)
+    {
+        var unit = _field.GetUnit(unitID) as MechData;
+        if (unit == null)
+            throw new System.InvalidOperationException($"ユニット '{unitID}' がMechDataではありません");
+
+        unit.Position        = new UnityEngine.Vector3(worldDest.x, unit.Position.y, worldDest.z);
+        unit.FacingAngle     = newFacingAngle;
+        unit.CurrentMomentum = newMomentum;
+        unit.HasMoved        = true;
     }
 
     /// <summary>

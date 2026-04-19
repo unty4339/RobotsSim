@@ -20,6 +20,7 @@ public class BattleController : MonoBehaviour
     // --- ビュー ---
     private readonly Dictionary<string, UnitView> _unitViews = new Dictionary<string, UnitView>();
     private BattleUIManager _uiManager;
+    private MovementRangeView _movementRangeView;
 
     // --- アセット ---
     private Material _defaultMaterial;
@@ -28,27 +29,67 @@ public class BattleController : MonoBehaviour
     // --- 状態 ---
     private BattleState _state = BattleState.PlayerTurn;
 
+    // 地面平面（毎フレームのレイキャスト用。Y=0の水平面）
+    private static readonly Plane _groundPlane = new Plane(Vector3.up, Vector3.zero);
+
     /// <summary>
     /// Addressablesからマテリアルをロードしてシーンを構築する。
     /// ロードに失敗した場合はStandardシェーダーのフォールバックマテリアルを使用する
     /// </summary>
-    private async void Start()
+    private void Start()
     {
-        _defaultMaterial = await AddressableLoader.LoadAsync<Material>("DefaultMaterial.mat");
-        _fontAsset = await AddressableLoader.LoadAsync<TMP_FontAsset>("DefaultFont.asset");
+        _defaultMaterial = AddressableLoader.Load<Material>("DefaultMaterial.mat");
+        _fontAsset = AddressableLoader.Load<TMP_FontAsset>("DefaultFont.asset");
 
         SetupScene();
         SetupCamera();
         SetupUI();
         InitializeBattle();
+
+        var rangeGO = new GameObject("MovementRangeView");
+        _movementRangeView = rangeGO.AddComponent<MovementRangeView>();
+
         StartCurrentTurn();
     }
 
     private void Update()
     {
         if (_state != BattleState.PlayerTurn) return;
+
+        // 左クリック: 攻撃
         if (Mouse.current.leftButton.wasPressedThisFrame)
             HandlePlayerClick();
+
+        // 移動入力は未移動ユニットのみ受け付ける
+        var current = _battleManager.GetCurrentUnit() as MechData;
+        if (current == null || current.HasMoved) return;
+
+        var (R, Smax, Smin) = MovementCalculator.ComputeLimits(current);
+        var screenPos = Mouse.current.position.ReadValue();
+        var ray = Camera.main.ScreenPointToRay(new Vector3(screenPos.x, screenPos.y, 0f));
+
+        if (_groundPlane.Raycast(ray, out float enter))
+        {
+            Vector3 worldHit    = ray.GetPoint(enter);
+            Vector2 targetLocal = WorldToUnitLocal(current, worldHit);
+
+            // ホバープレビュー更新
+            _movementRangeView.UpdatePreview(targetLocal, R, Smax, Smin);
+
+            // 右クリック: 移動確定
+            if (Mouse.current.rightButton.wasPressedThisFrame)
+            {
+                if (MovementCalculator.IsReachable(targetLocal, R, Smax, Smin,
+                    out float kappa, out float s))
+                {
+                    StartCoroutine(ExecutePlayerMove(current.UnitID, kappa, s));
+                }
+            }
+        }
+        else
+        {
+            _movementRangeView.HidePreview();
+        }
     }
 
     // ==========================================================
@@ -127,11 +168,13 @@ public class BattleController : MonoBehaviour
             Armor = armor,
             CurrentArmor = armor,
             AttackPower = attackPower,
-            AttackRange = attackRange
+            AttackRange = attackRange,
+            FacingAngle = (team == Team.Enemy) ? 180f : 0f
         };
         _fieldData.Units.Add(data);
 
         var go = CreateCube(displayName, position, new Vector3(1f, 2f, 1f), color);
+        go.transform.rotation = Quaternion.Euler(0f, data.FacingAngle, 0f);
         var view = go.AddComponent<UnitView>();
         view.Initialize(id, color, maxHP, armor, _fontAsset);
         _unitViews[id] = view;
@@ -207,13 +250,22 @@ public class BattleController : MonoBehaviour
 
         // タイムライン更新
         var orderIDs = _battleManager.GetTurnOrderIDs();
-        var orderedUnits = new System.Collections.Generic.List<UnitDataBase>();
+        var orderedUnits = new List<UnitDataBase>();
         foreach (var id in orderIDs)
             orderedUnits.Add(_fieldData.GetUnit(id));
         _uiManager.UpdateTimeline(orderedUnits, current.UnitID);
 
         // 行動パネル更新
         _uiManager.UpdateActionPanel(current, isPlayerTurn);
+
+        // 移動範囲表示とヒントテキスト制御
+        _movementRangeView.HideRange();
+        if (isPlayerTurn && current is MechData playerMech)
+        {
+            var (R, Smax, Smin) = MovementCalculator.ComputeLimits(playerMech);
+            _movementRangeView.ShowRange(playerMech.Position, playerMech.FacingAngle, R, Smax, Smin);
+            _uiManager.SetHintText("右クリック: 移動 / 敵クリック: 攻撃");
+        }
 
         if (!isPlayerTurn)
             StartCoroutine(ExecuteEnemyTurn(current as MechData));
@@ -236,6 +288,47 @@ public class BattleController : MonoBehaviour
 
         var current = _battleManager.GetCurrentUnit();
         StartCoroutine(ExecutePlayerAttack(current.UnitID, clickedUnit.UnitID));
+    }
+
+    /// <summary>
+    /// プレイヤーの移動を実行するコルーチン。弧に沿ってアニメーションし、データを更新する
+    /// </summary>
+    private IEnumerator ExecutePlayerMove(string unitID, float kappa, float s)
+    {
+        _state = BattleState.Animating;
+        _movementRangeView.HideRange();
+
+        var unit = _fieldData.GetUnit(unitID) as MechData;
+        if (unit == null) { _state = BattleState.PlayerTurn; yield break; }
+
+        const float duration = 0.5f;
+        float elapsed = 0f;
+
+        while (elapsed < duration)
+        {
+            float u = elapsed / duration;
+            (Vector3 worldPos, _) = MovementCalculator.EvaluateWorldPosition(unit, kappa, s, u);
+            if (_unitViews.TryGetValue(unitID, out var v))
+                v.transform.position = worldPos;
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        // u=1 の最終位置・向きを確定させる
+        (Vector3 finalPos, float finalAngle) = MovementCalculator.EvaluateWorldPosition(unit, kappa, s, 1f);
+        if (_unitViews.TryGetValue(unitID, out var finalView))
+        {
+            finalView.transform.position = finalPos;
+            finalView.transform.rotation = Quaternion.Euler(0f, finalAngle, 0f);
+        }
+
+        // データ更新（慣性=今ターンの移動距離）
+        _battleManager.ExecuteMove(unitID, finalPos, finalAngle, s);
+
+        // ヒントを攻撃のみに更新
+        _uiManager.SetHintText("敵をクリックして攻撃");
+
+        _state = BattleState.PlayerTurn;
     }
 
     /// <summary>
@@ -310,9 +403,24 @@ public class BattleController : MonoBehaviour
     private void EndBattle(BattleResultType result)
     {
         _state = BattleState.BattleOver;
+        _movementRangeView.HideRange();
         foreach (var view in _unitViews.Values)
             view.SetHighlight(false);
         _uiManager.ShowResult(result);
+    }
+
+    // ==========================================================
+    // 移動ユーティリティ
+    // ==========================================================
+
+    /// <summary>
+    /// ワールド座標をユニットの局所2D座標（仕様書座標系: X=右, Y=前方）に変換する
+    /// </summary>
+    private static Vector2 WorldToUnitLocal(MechData unit, Vector3 worldPos)
+    {
+        var local = Quaternion.Inverse(Quaternion.Euler(0f, unit.FacingAngle, 0f))
+                    * (worldPos - unit.Position);
+        return new Vector2(local.x, local.z);
     }
 }
 
@@ -323,7 +431,7 @@ public enum BattleState
 {
     /// <summary>プレイヤーの入力待ち状態</summary>
     PlayerTurn,
-    /// <summary>攻撃エフェクト再生中。重複入力を防ぐ</summary>
+    /// <summary>攻撃・移動エフェクト再生中。重複入力を防ぐ</summary>
     Animating,
     /// <summary>敵AIが処理中</summary>
     EnemyTurn,
