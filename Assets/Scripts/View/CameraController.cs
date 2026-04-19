@@ -32,19 +32,23 @@ public class CameraController : MonoBehaviour
     [SerializeField] private CameraKeyConfig _keyConfig = new CameraKeyConfig();
 
     [Header("移動・回転速度")]
-    [SerializeField] private float _moveSpeed = 8f;
-    [SerializeField] private float _rotateSpeed = 60f;
+    [SerializeField] private float _moveSpeed = 16f;
+    [SerializeField] private float _rotateSpeed = 120f;
 
     [Header("ズーム設定")]
-    [SerializeField] private float _zoomSpeed = 0.012f;
+    [SerializeField] private float _zoomSpeed = 0.12f;
     [SerializeField] private float _minZoomY = 4f;
     [SerializeField] private float _maxZoomY = 28f;
+
+    [Header("ドラッグ回転設定")]
+    [SerializeField] private float _dragRotateSpeed = 0.15f;
 
     private void Update()
     {
         HandleMove();
         HandleRotate();
         HandleZoom();
+        HandleDragRotate();
     }
 
     /// <summary>
@@ -121,6 +125,22 @@ public class CameraController : MonoBehaviour
         var newPos = transform.position + transform.forward * (scroll * _zoomSpeed);
         newPos.y = Mathf.Clamp(newPos.y, _minZoomY, _maxZoomY);
         transform.position = newPos;
+    }
+
+    /// <summary>
+    /// マウス中ボタンドラッグによるカメラ回転操作。左右でワールドZ軸ロール、上下でローカルX軸ピッチを行う
+    /// </summary>
+    private void HandleDragRotate()
+    {
+        var mouse = Mouse.current;
+        if (mouse == null) return;
+        if (!mouse.middleButton.isPressed) return;
+
+        var delta = mouse.delta.ReadValue();
+        if (delta.sqrMagnitude < 0.0001f) return;
+
+        transform.RotateAround(GetGroundFocusPoint(), Vector3.up, delta.x * _dragRotateSpeed);
+        transform.Rotate(-delta.y * _dragRotateSpeed, 0f, 0f, Space.Self);
     }
 
     /// <summary>

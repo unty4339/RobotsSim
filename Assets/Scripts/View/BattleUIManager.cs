@@ -1,55 +1,78 @@
+using System.Collections.Generic;
+using System.Text;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 戦闘UIを管理するクラス。ターン表示・操作ヒント・結果オーバーレイを制御する
+/// 戦闘UIを管理するクラス。タイムライン・行動パネル・結果オーバーレイを制御する
 /// </summary>
 public class BattleUIManager
 {
-    private Text _turnText;
-    private Text _hintText;
+    // タイムライン（右上）
+    private Transform _timelineContent;
+    private readonly List<GameObject> _timelineEntries = new List<GameObject>();
+
+    // 行動パネル（下部）
+    private TextMeshProUGUI _unitNameText;
+    private TextMeshProUGUI _hpText;
+    private TextMeshProUGUI _armorText;
+    private TextMeshProUGUI _apText;
+    private TextMeshProUGUI _hintText;
+
+    // 結果オーバーレイ
     private GameObject _resultOverlay;
-    private Text _resultText;
+    private TextMeshProUGUI _resultText;
+
+    private TMP_FontAsset _fontAsset;
 
     /// <summary>
     /// 指定Canvasの子としてUI要素を手続き的に生成する
     /// </summary>
-    public void Initialize(Canvas canvas)
+    public void Initialize(Canvas canvas, TMP_FontAsset fontAsset)
     {
-        // ターン表示（上部中央）
-        _turnText = CreateText(
-            canvas.transform, "TurnText",
-            new Vector2(0, -50), new Vector2(700, 55),
-            fontSize: 30, Color.white);
-
-        // 操作ヒント（ターン表示の下）
-        _hintText = CreateText(
-            canvas.transform, "HintText",
-            new Vector2(0, -100), new Vector2(700, 40),
-            fontSize: 22, Color.yellow);
-
-        // 結果オーバーレイ（全画面半透明黒）
-        _resultOverlay = CreatePanel(canvas.transform, "ResultOverlay", new Color(0, 0, 0, 0.72f));
-        _resultText = CreateText(
-            _resultOverlay.transform, "ResultText",
-            Vector2.zero, new Vector2(700, 120),
-            fontSize: 54, Color.white);
-        // アンカーを中央に変更
-        var rt = _resultText.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-
-        _resultOverlay.SetActive(false);
+        _fontAsset = fontAsset;
+        CreateTimelinePanel(canvas.transform);
+        CreateActionPanel(canvas.transform);
+        CreateResultOverlay(canvas.transform);
     }
 
     /// <summary>
-    /// ターン表示と操作ヒントテキストを更新する
+    /// タイムラインを再構築する。ユニット撃破後の更新にも使用する
     /// </summary>
-    public void SetTurnDisplay(string unitName, bool isPlayerTurn)
+    public void UpdateTimeline(List<UnitDataBase> orderedUnits, string currentUnitID)
     {
-        _turnText.text = $"{unitName} のターン";
-        _hintText.text = isPlayerTurn ? "▶ 敵をクリックして攻撃" : "";
+        foreach (var entry in _timelineEntries)
+            Object.Destroy(entry);
+        _timelineEntries.Clear();
+
+        foreach (var unit in orderedUnits)
+        {
+            var entry = CreateTimelineEntry(unit, unit.UnitID == currentUnitID);
+            entry.transform.SetParent(_timelineContent, false);
+            _timelineEntries.Add(entry);
+        }
+    }
+
+    /// <summary>
+    /// 行動パネルを現在ターンのユニット情報で更新する
+    /// </summary>
+    public void UpdateActionPanel(UnitDataBase unit, bool isPlayerTurn)
+    {
+        _unitNameText.text = unit.DisplayName;
+        _unitNameText.color = unit.Team == Team.Ally
+            ? new Color(0.6f, 0.88f, 1f)
+            : new Color(1f, 0.6f, 0.6f);
+
+        _hpText.text = $"HP  {unit.CurrentHP} / {unit.MaxHP}";
+        _armorText.text = $"装甲  {unit.CurrentArmor} / {unit.Armor}";
+
+        if (unit is MechData mech)
+            _apText.text = BuildAPText(mech.CurrentAP, mech.MaxAP);
+        else
+            _apText.text = string.Empty;
+
+        _hintText.text = isPlayerTurn ? "▶  敵をクリックして攻撃" : string.Empty;
     }
 
     /// <summary>
@@ -58,63 +81,263 @@ public class BattleUIManager
     public void ShowResult(BattleResultType result)
     {
         _resultOverlay.SetActive(true);
-        if (result == BattleResultType.Victory)
-        {
-            _resultText.text = "勝利！";
-            _resultText.color = Color.yellow;
-        }
-        else
-        {
-            _resultText.text = "敗北...";
-            _resultText.color = new Color(1f, 0.4f, 0.4f);
-        }
+        _resultText.text = result == BattleResultType.Victory ? "勝利！" : "敗北...";
+        _resultText.color = result == BattleResultType.Victory
+            ? Color.yellow
+            : new Color(1f, 0.4f, 0.4f);
     }
 
-    private Text CreateText(Transform parent, string name, Vector2 anchoredPos, Vector2 size, int fontSize, Color color)
+    // ==========================================================
+    // 生成メソッド群
+    // ==========================================================
+
+    /// <summary>
+    /// タイムラインパネル（右上）を生成する
+    /// </summary>
+    private void CreateTimelinePanel(Transform parent)
     {
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        var rect = go.AddComponent<RectTransform>();
-        rect.anchorMin = new Vector2(0.5f, 1f);
-        rect.anchorMax = new Vector2(0.5f, 1f);
-        rect.pivot = new Vector2(0.5f, 1f);
-        rect.anchoredPosition = anchoredPos;
-        rect.sizeDelta = size;
+        var panel = CreatePanel(parent, "TimelinePanel", new Color(0.07f, 0.07f, 0.13f, 0.88f));
+        var panelRect = panel.GetComponent<RectTransform>();
+        panelRect.anchorMin = new Vector2(1f, 1f);
+        panelRect.anchorMax = new Vector2(1f, 1f);
+        panelRect.pivot = new Vector2(1f, 1f);
+        panelRect.anchoredPosition = new Vector2(-14f, -14f);
+        panelRect.sizeDelta = new Vector2(200f, 0f);
 
-        var text = go.AddComponent<Text>();
-        text.font = GetDefaultFont();
-        text.fontSize = fontSize;
-        text.fontStyle = FontStyle.Bold;
-        text.alignment = TextAnchor.MiddleCenter;
-        text.color = color;
+        var vlg = panel.AddComponent<VerticalLayoutGroup>();
+        vlg.childAlignment = TextAnchor.UpperCenter;
+        vlg.padding = new RectOffset(8, 8, 8, 10);
+        vlg.spacing = 4;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = false;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
 
-        // テキストの視認性向上のため影を追加
-        var shadow = go.AddComponent<Shadow>();
-        shadow.effectColor = new Color(0, 0, 0, 0.8f);
-        shadow.effectDistance = new Vector2(2, -2);
+        var panelCsf = panel.AddComponent<ContentSizeFitter>();
+        panelCsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-        return text;
+        // タイトル行
+        var title = CreateSimpleText(panel.transform, "TimelineTitle",
+            fontSize: 17, color: new Color(0.8f, 0.8f, 0.8f), alignment: TextAlignmentOptions.Top, bold: true);
+        title.text = "行動順";
+        var titleLE = title.gameObject.AddComponent<LayoutElement>();
+        titleLE.preferredHeight = 30f;
+
+        // 区切り線
+        var divGO = new GameObject("Divider");
+        divGO.transform.SetParent(panel.transform, false);
+        divGO.AddComponent<RectTransform>();
+        var divImg = divGO.AddComponent<Image>();
+        divImg.color = new Color(0.45f, 0.45f, 0.55f, 0.8f);
+        var divLE = divGO.AddComponent<LayoutElement>();
+        divLE.preferredHeight = 2f;
+
+        // エントリを並べるコンテンツ領域
+        var contentGO = new GameObject("TimelineContent");
+        contentGO.transform.SetParent(panel.transform, false);
+        contentGO.AddComponent<RectTransform>();
+
+        var contentVlg = contentGO.AddComponent<VerticalLayoutGroup>();
+        contentVlg.childAlignment = TextAnchor.UpperLeft;
+        contentVlg.spacing = 4;
+        contentVlg.childControlWidth = true;
+        contentVlg.childControlHeight = false;
+        contentVlg.childForceExpandWidth = true;
+        contentVlg.childForceExpandHeight = false;
+
+        var contentCsf = contentGO.AddComponent<ContentSizeFitter>();
+        contentCsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        var contentLE = contentGO.AddComponent<LayoutElement>();
+        contentLE.flexibleWidth = 1f;
+
+        _timelineContent = contentGO.transform;
+    }
+
+    /// <summary>
+    /// タイムラインの1エントリを生成して返す
+    /// </summary>
+    private GameObject CreateTimelineEntry(UnitDataBase unit, bool isCurrent)
+    {
+        var go = new GameObject($"Entry_{unit.UnitID}");
+        go.AddComponent<RectTransform>();
+
+        var img = go.AddComponent<Image>();
+        img.color = unit.Team == Team.Ally
+            ? (isCurrent ? new Color(0.22f, 0.52f, 0.95f, 0.95f) : new Color(0.13f, 0.28f, 0.58f, 0.75f))
+            : (isCurrent ? new Color(0.95f, 0.28f, 0.22f, 0.95f) : new Color(0.52f, 0.13f, 0.13f, 0.75f));
+
+        var le = go.AddComponent<LayoutElement>();
+        le.preferredHeight = 44f;
+
+        // 現在ユニットには左端に黄色インジケーターを表示
+        if (isCurrent)
+        {
+            var indGO = new GameObject("Indicator");
+            indGO.transform.SetParent(go.transform, false);
+            var indRect = indGO.AddComponent<RectTransform>();
+            indRect.anchorMin = new Vector2(0f, 0f);
+            indRect.anchorMax = new Vector2(0f, 1f);
+            indRect.pivot = new Vector2(0f, 0.5f);
+            indRect.offsetMin = Vector2.zero;
+            indRect.offsetMax = new Vector2(4f, 0f);
+            var indImg = indGO.AddComponent<Image>();
+            indImg.color = Color.yellow;
+        }
+
+        // ユニット名テキスト
+        var textGO = new GameObject("EntryText");
+        textGO.transform.SetParent(go.transform, false);
+        var textRect = textGO.AddComponent<RectTransform>();
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = new Vector2(10f, 2f);
+        textRect.offsetMax = new Vector2(-4f, -2f);
+
+        var text = textGO.AddComponent<TextMeshProUGUI>();
+        text.font = _fontAsset;
+        text.fontSize = isCurrent ? 17 : 15;
+        text.fontStyle = isCurrent ? FontStyles.Bold : FontStyles.Normal;
+        text.alignment = TextAlignmentOptions.Left;
+        text.color = Color.white;
+
+        // HP状態をシンボルで補足表示
+        float hpRatio = unit.MaxHP > 0 ? (float)unit.CurrentHP / unit.MaxHP : 0f;
+        string hpMark = hpRatio > 0.6f ? string.Empty : hpRatio > 0.3f ? " \u25b2" : " \u25bc";
+        text.text = $"{unit.DisplayName}{hpMark}";
+
+        return go;
+    }
+
+    /// <summary>
+    /// 行動パネル（下部中央）を生成する
+    /// </summary>
+    private void CreateActionPanel(Transform parent)
+    {
+        var panel = CreatePanel(parent, "ActionPanel", new Color(0.07f, 0.07f, 0.13f, 0.88f));
+        var panelRect = panel.GetComponent<RectTransform>();
+        panelRect.anchorMin = new Vector2(0.5f, 0f);
+        panelRect.anchorMax = new Vector2(0.5f, 0f);
+        panelRect.pivot = new Vector2(0.5f, 0f);
+        panelRect.anchoredPosition = new Vector2(0f, 14f);
+        panelRect.sizeDelta = new Vector2(880f, 0f);
+
+        var vlg = panel.AddComponent<VerticalLayoutGroup>();
+        vlg.childAlignment = TextAnchor.UpperLeft;
+        vlg.padding = new RectOffset(18, 18, 10, 10);
+        vlg.spacing = 5;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+
+        var csf = panel.AddComponent<ContentSizeFitter>();
+        csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        // ユニット名（Row 1）
+        _unitNameText = CreateSimpleText(panel.transform, "UnitName",
+            fontSize: 28, color: Color.white, alignment: TextAlignmentOptions.Left, bold: true);
+        _unitNameText.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+
+        // ステータス行（Row 2）
+        var statsRow = new GameObject("StatsRow");
+        statsRow.transform.SetParent(panel.transform, false);
+        statsRow.AddComponent<RectTransform>();
+        statsRow.AddComponent<LayoutElement>().preferredHeight = 34f;
+
+        var hlg = statsRow.AddComponent<HorizontalLayoutGroup>();
+        hlg.childAlignment = TextAnchor.MiddleLeft;
+        hlg.spacing = 28f;
+        hlg.childControlWidth = false;
+        hlg.childControlHeight = true;
+        hlg.childForceExpandWidth = false;
+        hlg.childForceExpandHeight = true;
+
+        _hpText = CreateSimpleText(statsRow.transform, "HPText",
+            fontSize: 21, color: new Color(0.65f, 1f, 0.65f), alignment: TextAlignmentOptions.Left, bold: false);
+        _hpText.gameObject.AddComponent<LayoutElement>().preferredWidth = 210f;
+
+        _armorText = CreateSimpleText(statsRow.transform, "ArmorText",
+            fontSize: 21, color: new Color(0.65f, 0.85f, 1f), alignment: TextAlignmentOptions.Left, bold: false);
+        _armorText.gameObject.AddComponent<LayoutElement>().preferredWidth = 230f;
+
+        _apText = CreateSimpleText(statsRow.transform, "APText",
+            fontSize: 21, color: new Color(1f, 0.92f, 0.38f), alignment: TextAlignmentOptions.Left, bold: false);
+        _apText.gameObject.AddComponent<LayoutElement>().preferredWidth = 240f;
+
+        // ヒントテキスト（Row 3）
+        _hintText = CreateSimpleText(panel.transform, "HintText",
+            fontSize: 18, color: Color.yellow, alignment: TextAlignmentOptions.Center, bold: false);
+        _hintText.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+    }
+
+    /// <summary>
+    /// 結果オーバーレイ（全画面）を生成する
+    /// </summary>
+    private void CreateResultOverlay(Transform parent)
+    {
+        _resultOverlay = CreatePanel(parent, "ResultOverlay", new Color(0f, 0f, 0f, 0.72f));
+        var rect = _resultOverlay.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        _resultText = CreateSimpleText(_resultOverlay.transform, "ResultText",
+            fontSize: 60, color: Color.white, alignment: TextAlignmentOptions.Center, bold: true);
+        var resultRect = _resultText.GetComponent<RectTransform>();
+        resultRect.anchorMin = new Vector2(0.5f, 0.5f);
+        resultRect.anchorMax = new Vector2(0.5f, 0.5f);
+        resultRect.pivot = new Vector2(0.5f, 0.5f);
+        resultRect.anchoredPosition = Vector2.zero;
+        resultRect.sizeDelta = new Vector2(800f, 130f);
+
+        _resultOverlay.SetActive(false);
+    }
+
+    // ==========================================================
+    // ユーティリティ
+    // ==========================================================
+
+    /// <summary>
+    /// APの残量を黒丸（●）と白丸（○）で表現したテキストを生成する
+    /// </summary>
+    private string BuildAPText(int current, int max)
+    {
+        var sb = new StringBuilder("AP  ");
+        for (int i = 0; i < max; i++)
+            sb.Append(i < current ? "\u25CF " : "\u25CB ");
+        return sb.ToString().TrimEnd();
     }
 
     private GameObject CreatePanel(Transform parent, string name, Color color)
     {
         var go = new GameObject(name);
         go.transform.SetParent(parent, false);
-        var rect = go.AddComponent<RectTransform>();
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = Vector2.zero;
-        rect.offsetMax = Vector2.zero;
-        var image = go.AddComponent<Image>();
-        image.color = color;
+        go.AddComponent<RectTransform>();
+        var img = go.AddComponent<Image>();
+        img.color = color;
         return go;
     }
 
-    private Font GetDefaultFont()
+    private TextMeshProUGUI CreateSimpleText(Transform parent, string name,
+        int fontSize, Color color, TextAlignmentOptions alignment, bool bold)
     {
-        var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (font == null)
-            font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-        return font;
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<RectTransform>();
+
+        var text = go.AddComponent<TextMeshProUGUI>();
+        text.font = _fontAsset;
+        text.fontSize = fontSize;
+        text.fontStyle = bold ? FontStyles.Bold : FontStyles.Normal;
+        text.alignment = alignment;
+        text.color = color;
+
+        var shadow = go.AddComponent<Shadow>();
+        shadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
+        shadow.effectDistance = new Vector2(1f, -1f);
+
+        return text;
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,13 +13,13 @@ public class UnitView : MonoBehaviour
 
     private Renderer _renderer;
     private Color _baseColor;
-    private Text _hpText;
+    private TextMeshProUGUI _hpText;
     private Transform _canvasTransform;
 
     /// <summary>
     /// ビューを初期化する。ユニットIDと表示色を設定し、HP表示用WorldSpace UIを構築する
     /// </summary>
-    public void Initialize(string unitID, Color color, int maxHP, int maxArmor)
+    public void Initialize(string unitID, Color color, int maxHP, int maxArmor, TMP_FontAsset fontAsset)
     {
         UnitID = unitID;
         _renderer = GetComponent<Renderer>();
@@ -42,11 +43,11 @@ public class UnitView : MonoBehaviour
         textRect.sizeDelta = new Vector2(300, 80);
         textRect.anchoredPosition = Vector2.zero;
 
-        _hpText = textGO.AddComponent<Text>();
-        _hpText.font = GetDefaultFont();
+        _hpText = textGO.AddComponent<TextMeshProUGUI>();
+        _hpText.font = fontAsset;
         _hpText.fontSize = 26;
-        _hpText.fontStyle = FontStyle.Bold;
-        _hpText.alignment = TextAnchor.MiddleCenter;
+        _hpText.fontStyle = FontStyles.Bold;
+        _hpText.alignment = TextAlignmentOptions.Center;
         _hpText.color = Color.white;
 
         UpdateDisplay(maxHP, maxHP, maxArmor, maxArmor);
@@ -107,11 +108,4 @@ public class UnitView : MonoBehaviour
         }
     }
 
-    private Font GetDefaultFont()
-    {
-        var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (font == null)
-            font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-        return font;
-    }
 }

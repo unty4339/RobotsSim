@@ -63,4 +63,10 @@ public class MechData : UnitDataBase
 
     /// <summary>攻撃射程距離</summary>
     public float AttackRange;
+
+    /// <summary>ターン開始時に回復するAPの上限値</summary>
+    public int MaxAP = 3;
+
+    /// <summary>現在の残りAP。攻撃で全消費され、ターン開始時に MaxAP まで回復する</summary>
+    public int CurrentAP = 3;
 }

@@ -14,6 +14,8 @@
 - 独自の名前空間（namespace）は使い過ぎない
   - 必要性が明確な場合のみ導入し、細かく分割しない
 - Resource.Load()は使用せずAddressablesを用いる
+- UIはTextではなくTextMeshProを用いる
+  - フォントはAddressablesで"DefaultFont.asset"をロードする
 
 ## エラーハンドリング
 

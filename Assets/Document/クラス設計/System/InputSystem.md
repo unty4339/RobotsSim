@@ -78,9 +78,15 @@ QE キー入力を受け取り、地面注視点（`GetGroundFocusPoint` で算�
 マウスホイール入力を受け取り、カメラ前方方向に沿って移動する。
 移動後に Y 座標を `[_minZoomY, _maxZoomY]` にクランプする。
 
+#### `HandleDragRotate() → void` _(private)_
+マウス中ボタン押下中のドラッグ入力を受け取り、カメラ向きを変更する。
+- 左右ドラッグ: 地面注視点（`GetGroundFocusPoint`）を軸に Y 軸（水平）旋回する
+- 上下ドラッグ: カメラのローカル X 軸を中心にピッチ（仰俯角）を変更する
+感度は Inspector の `DragRotateSpeed` で調整可能。
+
 #### `GetGroundFocusPoint() → Vector3` _(private)_
 カメラの視線ベクトルと Y=0 平面の交点を返す。
-QE 旋回の回転中心として使用する。
+QE 旋回・中ボタンドラッグ旋回の回転中心として使用する。
 カメラが水平（`forward.y ≈ 0`）の場合は視線方向に 10 Units 進んだ点を返す。
 
 ---

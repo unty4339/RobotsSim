@@ -29,7 +29,24 @@ public class BattleManager
     }
 
     /// <summary>
-    /// 攻撃を実行しダメージ結果を返す。防御者が撃破された場合はターンキューから除外する
+    /// ターン開始処理を行う。現在ユニットのAPを最大値まで回復させる
+    /// </summary>
+    public void BeginUnitTurn()
+    {
+        if (GetCurrentUnit() is MechData mech)
+            mech.CurrentAP = mech.MaxAP;
+    }
+
+    /// <summary>
+    /// 現在ユニットを先頭としたターン順のUnitIDリストを返す
+    /// </summary>
+    public List<string> GetTurnOrderIDs()
+    {
+        return _queue.GetOrderSnapshot();
+    }
+
+    /// <summary>
+    /// 攻撃を実行しダメージ結果を返す。攻撃者のAPを全消費し、防御者が撃破された場合はキューから除外する
     /// </summary>
     public DamageResult ExecuteAttack(string attackerID, string targetID)
     {
@@ -41,6 +58,9 @@ public class BattleManager
 
         var result = DamageCalculator.Compute(attacker, target);
         DamageCalculator.Apply(target, result);
+
+        // 攻撃でAP全消費
+        attacker.CurrentAP = 0;
 
         if (!target.IsAlive)
             _queue.RemoveUnit(targetID);

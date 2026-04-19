@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -22,24 +23,19 @@ public class BattleController : MonoBehaviour
 
     // --- アセット ---
     private Material _defaultMaterial;
+    private TMP_FontAsset _fontAsset;
 
     // --- 状態 ---
     private BattleState _state = BattleState.PlayerTurn;
 
     /// <summary>
-    /// Addressablesからマテリアルをロードしてからシーンを構築する
+    /// Addressablesからマテリアルをロードしてシーンを構築する。
+    /// ロードに失敗した場合はStandardシェーダーのフォールバックマテリアルを使用する
     /// </summary>
     private async void Start()
     {
-        try
-        {
-            _defaultMaterial = await AddressableLoader.LoadAsync<Material>("DefaultMaterial.mat");
-        }
-        catch (System.Exception ex)
-        {
-            Debug.LogError($"マテリアルのロードに失敗しました: {ex.Message}");
-            return;
-        }
+        _defaultMaterial = await AddressableLoader.LoadAsync<Material>("DefaultMaterial.mat");
+        _fontAsset = await AddressableLoader.LoadAsync<TMP_FontAsset>("DefaultFont.asset");
 
         SetupScene();
         SetupCamera();
@@ -137,7 +133,7 @@ public class BattleController : MonoBehaviour
 
         var go = CreateCube(displayName, position, new Vector3(1f, 2f, 1f), color);
         var view = go.AddComponent<UnitView>();
-        view.Initialize(id, color, maxHP, armor);
+        view.Initialize(id, color, maxHP, armor, _fontAsset);
         _unitViews[id] = view;
     }
 
@@ -175,7 +171,7 @@ public class BattleController : MonoBehaviour
         canvasGO.AddComponent<GraphicRaycaster>();
 
         _uiManager = new BattleUIManager();
-        _uiManager.Initialize(canvas);
+        _uiManager.Initialize(canvas, _fontAsset);
     }
 
     // ==========================================================
@@ -193,20 +189,31 @@ public class BattleController : MonoBehaviour
     }
 
     /// <summary>
-    /// 現在ターンのユニットに応じてUIと状態を設定する
+    /// 現在ターンのユニットに応じて状態・ハイライト・UIをすべて更新する
     /// </summary>
     private void StartCurrentTurn()
     {
+        _battleManager.BeginUnitTurn();
+
         var current = _battleManager.GetCurrentUnit();
         bool isPlayerTurn = current.Team == Team.Ally;
         _state = isPlayerTurn ? BattleState.PlayerTurn : BattleState.EnemyTurn;
 
+        // ハイライト更新
         foreach (var view in _unitViews.Values)
             view.SetHighlight(false);
         if (_unitViews.TryGetValue(current.UnitID, out var currentView))
             currentView.SetHighlight(true);
 
-        _uiManager.SetTurnDisplay(current.DisplayName, isPlayerTurn);
+        // タイムライン更新
+        var orderIDs = _battleManager.GetTurnOrderIDs();
+        var orderedUnits = new System.Collections.Generic.List<UnitDataBase>();
+        foreach (var id in orderIDs)
+            orderedUnits.Add(_fieldData.GetUnit(id));
+        _uiManager.UpdateTimeline(orderedUnits, current.UnitID);
+
+        // 行動パネル更新
+        _uiManager.UpdateActionPanel(current, isPlayerTurn);
 
         if (!isPlayerTurn)
             StartCoroutine(ExecuteEnemyTurn(current as MechData));

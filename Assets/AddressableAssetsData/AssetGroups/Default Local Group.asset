@@ -15,6 +15,11 @@ MonoBehaviour:
   m_GroupName: Default Local Group
   m_GUID: e9dd91a6a16df234ebbf0b7d3f713979
   m_SerializeEntries:
+  - m_GUID: 2093ec82ca7624442841f9ee25cb7e70
+    m_Address: DefaultFont.asset
+    m_ReadOnly: 0
+    m_SerializedLabels: []
+    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: f9f75977b33ac4d4ab8124590c2125a5
     m_Address: DefaultMaterial.mat
     m_ReadOnly: 0

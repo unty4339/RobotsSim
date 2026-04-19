@@ -41,6 +41,17 @@ public class ActionQueue
     }
 
     /// <summary>
+    /// 現在ユニットを先頭としたターン順のIDスナップショットを返す
+    /// </summary>
+    public List<string> GetOrderSnapshot()
+    {
+        var result = new List<string>(_turnOrder.Count);
+        for (int i = 0; i < _turnOrder.Count; i++)
+            result.Add(_turnOrder[(_currentIndex + i) % _turnOrder.Count]);
+        return result;
+    }
+
+    /// <summary>
     /// 特定ユニットをキューから除外する。撃破時に呼び出す
     /// </summary>
     public void RemoveUnit(string unitID)
