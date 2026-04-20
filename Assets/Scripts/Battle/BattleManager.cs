@@ -102,6 +102,15 @@ public class BattleManager
     }
 
     /// <summary>
+    /// ターン終了が可能かどうかを返す
+    /// </summary>
+    public bool CanEndTurn()
+    {
+        // TODO: 行動制限ルールが追加されたらここで判定する
+        return true;
+    }
+
+    /// <summary>
     /// 勝敗を確認する。決着がついていない場合はnullを返す
     /// </summary>
     public BattleResultType? CheckVictory()

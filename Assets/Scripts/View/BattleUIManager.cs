@@ -18,13 +18,19 @@ public class BattleUIManager
     private TextMeshProUGUI _hpText;
     private TextMeshProUGUI _armorText;
     private TextMeshProUGUI _apText;
+    private TextMeshProUGUI _momentumText;
     private TextMeshProUGUI _hintText;
+    private Button _attackButton;
+    private Image _attackButtonImage;
 
     // 結果オーバーレイ
     private GameObject _resultOverlay;
     private TextMeshProUGUI _resultText;
 
     private TMP_FontAsset _fontAsset;
+
+    public System.Action OnAttackButtonClicked;
+    public System.Action OnEndTurnButtonClicked;
 
     /// <summary>
     /// 指定Canvasの子としてUI要素を手続き的に生成する
@@ -68,9 +74,15 @@ public class BattleUIManager
         _armorText.text = $"装甲  {unit.CurrentArmor} / {unit.Armor}";
 
         if (unit is MechData mech)
+        {
             _apText.text = BuildAPText(mech.CurrentAP, mech.MaxAP);
+            _momentumText.text = $"慣性  {mech.CurrentMomentum:F2}";
+        }
         else
+        {
             _apText.text = string.Empty;
+            _momentumText.text = string.Empty;
+        }
 
         _hintText.text = string.Empty;
     }
@@ -82,6 +94,17 @@ public class BattleUIManager
     {
         if (_hintText != null)
             _hintText.text = text;
+    }
+
+    /// <summary>
+    /// 攻撃ボタンのアクティブ状態を切り替える
+    /// </summary>
+    public void SetAttackButtonActive(bool active)
+    {
+        if (_attackButtonImage != null)
+            _attackButtonImage.color = active
+                ? new Color(0.85f, 0.3f, 0.15f)
+                : new Color(0.3f, 0.3f, 0.45f);
     }
 
     /// <summary>
@@ -256,7 +279,7 @@ public class BattleUIManager
 
         var hlg = statsRow.AddComponent<HorizontalLayoutGroup>();
         hlg.childAlignment = TextAnchor.MiddleLeft;
-        hlg.spacing = 28f;
+        hlg.spacing = 20f;
         hlg.childControlWidth = false;
         hlg.childControlHeight = true;
         hlg.childForceExpandWidth = false;
@@ -264,20 +287,47 @@ public class BattleUIManager
 
         _hpText = CreateSimpleText(statsRow.transform, "HPText",
             fontSize: 21, color: new Color(0.65f, 1f, 0.65f), alignment: TextAlignmentOptions.Left, bold: false);
-        _hpText.gameObject.AddComponent<LayoutElement>().preferredWidth = 210f;
+        _hpText.gameObject.AddComponent<LayoutElement>().preferredWidth = 160f;
 
         _armorText = CreateSimpleText(statsRow.transform, "ArmorText",
             fontSize: 21, color: new Color(0.65f, 0.85f, 1f), alignment: TextAlignmentOptions.Left, bold: false);
-        _armorText.gameObject.AddComponent<LayoutElement>().preferredWidth = 230f;
+        _armorText.gameObject.AddComponent<LayoutElement>().preferredWidth = 180f;
 
         _apText = CreateSimpleText(statsRow.transform, "APText",
             fontSize: 21, color: new Color(1f, 0.92f, 0.38f), alignment: TextAlignmentOptions.Left, bold: false);
-        _apText.gameObject.AddComponent<LayoutElement>().preferredWidth = 240f;
+        _apText.gameObject.AddComponent<LayoutElement>().preferredWidth = 200f;
+
+        _momentumText = CreateSimpleText(statsRow.transform, "MomentumText",
+            fontSize: 21, color: new Color(0.9f, 0.75f, 0.45f), alignment: TextAlignmentOptions.Left, bold: false);
+        _momentumText.gameObject.AddComponent<LayoutElement>().preferredWidth = 160f;
 
         // ヒントテキスト（Row 3）
         _hintText = CreateSimpleText(panel.transform, "HintText",
             fontSize: 18, color: Color.yellow, alignment: TextAlignmentOptions.Center, bold: false);
         _hintText.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+
+        // ボタン行（Row 4）
+        var buttonRow = new GameObject("ButtonRow");
+        buttonRow.transform.SetParent(panel.transform, false);
+        buttonRow.AddComponent<RectTransform>();
+        buttonRow.AddComponent<LayoutElement>().preferredHeight = 44f;
+
+        var btnHlg = buttonRow.AddComponent<HorizontalLayoutGroup>();
+        btnHlg.childAlignment = TextAnchor.MiddleLeft;
+        btnHlg.spacing = 20f;
+        btnHlg.childControlWidth = false;
+        btnHlg.childControlHeight = true;
+        btnHlg.childForceExpandWidth = false;
+        btnHlg.childForceExpandHeight = true;
+
+        _attackButton = CreateButton(buttonRow.transform, "AttackButton", "攻撃",
+            new Color(0.3f, 0.3f, 0.45f), 260f);
+        _attackButtonImage = _attackButton.GetComponent<Image>();
+        _attackButton.onClick.AddListener(() => OnAttackButtonClicked?.Invoke());
+
+        var endTurnBtn = CreateButton(buttonRow.transform, "EndTurnButton", "ターン終了",
+            new Color(0.2f, 0.45f, 0.25f), 260f);
+        endTurnBtn.onClick.AddListener(() => OnEndTurnButtonClicked?.Invoke());
     }
 
     /// <summary>
@@ -317,6 +367,46 @@ public class BattleUIManager
         for (int i = 0; i < max; i++)
             sb.Append(i < current ? "\u25CF " : "\u25CB ");
         return sb.ToString().TrimEnd();
+    }
+
+    private Button CreateButton(Transform parent, string name, string label,
+        Color bgColor, float width, float height = 44f)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<RectTransform>();
+
+        var le = go.AddComponent<LayoutElement>();
+        le.preferredWidth = width;
+        le.preferredHeight = height;
+
+        var img = go.AddComponent<Image>();
+        img.color = bgColor;
+
+        var btn = go.AddComponent<Button>();
+        var cb = btn.colors;
+        cb.highlightedColor = new Color(bgColor.r + 0.12f, bgColor.g + 0.12f, bgColor.b + 0.12f, 1f);
+        cb.pressedColor     = new Color(bgColor.r - 0.1f,  bgColor.g - 0.1f,  bgColor.b - 0.1f,  1f);
+        btn.colors = cb;
+        btn.targetGraphic = img;
+
+        var labelGO = new GameObject("Label");
+        labelGO.transform.SetParent(go.transform, false);
+        var labelRect = labelGO.AddComponent<RectTransform>();
+        labelRect.anchorMin = Vector2.zero;
+        labelRect.anchorMax = Vector2.one;
+        labelRect.offsetMin = Vector2.zero;
+        labelRect.offsetMax = Vector2.zero;
+
+        var text = labelGO.AddComponent<TextMeshProUGUI>();
+        text.font = _fontAsset;
+        text.fontSize = 20;
+        text.fontStyle = FontStyles.Bold;
+        text.alignment = TextAlignmentOptions.Center;
+        text.color = Color.white;
+        text.text = label;
+
+        return btn;
     }
 
     private GameObject CreatePanel(Transform parent, string name, Color color)

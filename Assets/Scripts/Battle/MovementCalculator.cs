@@ -64,15 +64,60 @@ public static class MovementCalculator
         }
         else
         {
-            float theta = Mathf.Atan2(kappa * Y, 1f - kappa * X);
-            // Atan2の主値は(-π,π]。後方への到達は無効なので前方向に正規化する
-            if (theta < 0f)
-                theta += 2f * Mathf.PI;
-            s = theta / kappa;
+            // atan2は κs の主値。κs = φ + 2πn の複数枝があり、前進する正の弧長Sを選ぶ
+            float phi = Mathf.Atan2(kappa * Y, 1f - kappa * X);
+            s = SelectPositiveArcLength(phi, kappa);
+            if (s <= KappaEpsilon)
+            {
+                s = 0f;
+                return false;
+            }
         }
 
         // 距離制限チェック
         return s >= Smin - KappaEpsilon && s <= Smax + KappaEpsilon;
+    }
+
+    /// <summary>
+    /// ターゲット点が移動範囲外の場合、有効な(kappa, s)パラメータ空間をグリッド探索し、
+    /// ユークリッド距離が最小となる到達可能点のkappa・sを返す
+    /// </summary>
+    /// <returns>有効な点が存在する場合はtrue。Smaxが0以下の場合のみfalse</returns>
+    public static bool FindClosestReachablePoint(
+        Vector2 targetLocal,
+        float R, float Smax, float Smin,
+        out float kappa, out float s)
+    {
+        kappa = 0f; s = 0f;
+        if (Smax <= KappaEpsilon) return false;
+
+        float kappaMax = (R > KappaEpsilon) ? 1f / R : 1f / KappaEpsilon;
+        // s=0は原点と一致するため除外
+        float sMin = Mathf.Max(Smin, KappaEpsilon);
+
+        const int kappaSteps = 64;
+        const int sSteps     = 16;
+
+        float bestDistSq = float.PositiveInfinity;
+
+        for (int ki = 0; ki <= kappaSteps; ki++)
+        {
+            float k = Mathf.Lerp(-kappaMax, kappaMax, (float)ki / kappaSteps);
+            for (int si = 0; si <= sSteps; si++)
+            {
+                float sCandidate = Mathf.Lerp(sMin, Smax, (float)si / sSteps);
+                (Vector2 pos, _) = EvaluatePoint(k, sCandidate);
+                float distSq = (pos - targetLocal).sqrMagnitude;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    kappa = k;
+                    s = sCandidate;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -156,6 +201,24 @@ public static class MovementCalculator
     }
 
     // --- 内部ヘルパー ---
+
+    /// <summary>
+    /// atan2で得た主値φと曲率κから、終点一致かつ前進（S&gt;0）となる最小の弧長Sを選ぶ
+    /// </summary>
+    private static float SelectPositiveArcLength(float phi, float kappa)
+    {
+        const int nMin = -2;
+        const int nMax = 2;
+        float best = float.PositiveInfinity;
+        for (int n = nMin; n <= nMax; n++)
+        {
+            float cand = (phi + 2f * Mathf.PI * n) / kappa;
+            if (cand > KappaEpsilon && cand < best)
+                best = cand;
+        }
+
+        return (best < float.PositiveInfinity * 0.5f) ? best : 0f;
+    }
 
     /// <summary>
     /// 仕様書6節の式を用いてkappa・sからローカル2D座標とヘディング変化量（ラジアン）を計算する。

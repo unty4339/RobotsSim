@@ -71,7 +71,7 @@ public class MechData : UnitDataBase
     public int CurrentAP = 3;
 
     /// <summary>旋回性能の基本値（1〜10スケール。高いほど小回りが利く）</summary>
-    public float BaseTurnRate = 5f;
+    public float BaseTurnRate = 9f;
 
     /// <summary>移動速度の基本値（ワールド単位/ターン）</summary>
     public float BaseSpeed = 3f;

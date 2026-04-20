@@ -7,9 +7,14 @@ using UnityEngine.Rendering;
 /// </summary>
 public class MovementRangeView : MonoBehaviour
 {
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
     private const int   PreviewSegments  = 20;
     private const float MeshHeightOffset = 0.02f;
     private const float LineHeightOffset = 0.03f;
+
+    private static readonly Color LineValidColor   = new Color(0.2f, 0.6f,  1f,   0.9f);
+    private static readonly Color LineClampedColor = new Color(1f,   0.75f, 0.1f, 0.9f);
 
     // --- 範囲メッシュ ---
     private GameObject   _meshGO;
@@ -25,16 +30,18 @@ public class MovementRangeView : MonoBehaviour
     private Vector3    _unitWorldPos;
     private Quaternion _unitRotation;
 
-    // --- マテリアル ---
-    private Material _meshMaterial;
-    private Material _lineValidMaterial;
-    private Material _lineInvalidMaterial;
+    // --- マテリアル（メッシュはインスタンス、ラインはAddressables共有＋PropertyBlock） ---
+    private Material              _meshMaterial;
+    private MaterialPropertyBlock _linePropertyBlock;
 
     /// <summary>
-    /// 子GameObjectとマテリアルを生成して初期化する
+    /// 子GameObjectを生成し、Addressablesから同期ロードしたマテリアルで初期化する
     /// </summary>
     private void Awake()
     {
+        var meshTemplate = AddressableLoader.Load<Material>("MovementRangeMeshMaterial.mat");
+        var lineTemplate = AddressableLoader.Load<Material>("MovementPreviewLineMaterial.mat");
+
         // 範囲メッシュ用GameObject
         _meshGO = new GameObject("MovementRangeMesh");
         _meshGO.transform.SetParent(transform, false);
@@ -43,7 +50,7 @@ public class MovementRangeView : MonoBehaviour
         _rangeMesh    = new Mesh { name = "MovementRangeMesh" };
         _meshFilter.mesh = _rangeMesh;
 
-        _meshMaterial = CreateTransparentMaterial(new Color(0.1f, 0.9f, 0.3f, 0.28f));
+        _meshMaterial = new Material(meshTemplate);
         _meshRenderer.material           = _meshMaterial;
         _meshRenderer.shadowCastingMode  = ShadowCastingMode.Off;
         _meshRenderer.receiveShadows     = false;
@@ -57,10 +64,11 @@ public class MovementRangeView : MonoBehaviour
         _lineRenderer.endWidth      = 0.06f;
         _lineRenderer.useWorldSpace = true;
         _lineRenderer.numCapVertices = 4;
+        _lineRenderer.sharedMaterial = lineTemplate;
 
-        _lineValidMaterial   = CreateTransparentMaterial(new Color(0.2f, 0.6f, 1f,  0.9f));
-        _lineInvalidMaterial = CreateTransparentMaterial(new Color(1f,   0.2f, 0.2f, 0.9f));
-        _lineRenderer.material = _lineValidMaterial;
+        _linePropertyBlock = new MaterialPropertyBlock();
+        _linePropertyBlock.SetColor(BaseColorId, LineValidColor);
+        _lineRenderer.SetPropertyBlock(_linePropertyBlock);
 
         _meshGO.SetActive(false);
         _lineGO.SetActive(false);
@@ -104,29 +112,35 @@ public class MovementRangeView : MonoBehaviour
 
     /// <summary>
     /// ホバー位置へのプレビュー弧を更新する。
-    /// targetLocalは仕様書座標系（X=右, Y=前方）でのターゲット点
+    /// targetLocalは仕様書座標系（X=右, Y=前方）でのターゲット点。
+    /// 到達可能な場合はその点への弧を青で、範囲外の場合は最近傍点への弧を黄で表示する
     /// </summary>
-    public void UpdatePreview(Vector2 targetLocal, float R, float Smax, float Smin)
+    /// <returns>プレビューに使用した(kappa, s)。縮退ケースでは(0, 0)を返す</returns>
+    public (float kappa, float s) UpdatePreview(Vector2 targetLocal, float R, float Smax, float Smin)
     {
-        bool reachable = MovementCalculator.IsReachable(
-            targetLocal, R, Smax, Smin, out float kappa, out float s);
-
+        Color color;
+        float kappa, s;
         Vector2[] arcPts;
-        if (reachable)
+
+        if (MovementCalculator.IsReachable(targetLocal, R, Smax, Smin, out kappa, out s))
         {
+            color  = LineValidColor;
             arcPts = MovementCalculator.GetArcPoints(kappa, s, PreviewSegments);
-            _lineRenderer.material = _lineValidMaterial;
+        }
+        else if (MovementCalculator.FindClosestReachablePoint(
+            targetLocal, R, Smax, Smin, out kappa, out s))
+        {
+            color  = LineClampedColor;
+            arcPts = MovementCalculator.GetArcPoints(kappa, s, PreviewSegments);
         }
         else
         {
-            // 不到達時: 最大曲率でクランプした赤いプレビューを表示
-            float maxKappa = (R > 1e-5f) ? 1f / R : 1e5f;
-            float denom    = Mathf.Max(targetLocal.sqrMagnitude, 1e-5f);
-            float clampedK = Mathf.Clamp(2f * targetLocal.x / denom, -maxKappa, maxKappa);
-            arcPts = MovementCalculator.GetArcPoints(clampedK, Smax, PreviewSegments);
-            _lineRenderer.material = _lineInvalidMaterial;
+            HidePreview();
+            return (0f, 0f);
         }
 
+        _linePropertyBlock.SetColor(BaseColorId, color);
+        _lineRenderer.SetPropertyBlock(_linePropertyBlock);
         _lineRenderer.positionCount = arcPts.Length;
         for (int i = 0; i < arcPts.Length; i++)
         {
@@ -136,6 +150,7 @@ public class MovementRangeView : MonoBehaviour
         }
 
         _lineGO.SetActive(true);
+        return (kappa, s);
     }
 
     /// <summary>
@@ -149,29 +164,7 @@ public class MovementRangeView : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (_rangeMesh          != null) Destroy(_rangeMesh);
-        if (_meshMaterial       != null) Destroy(_meshMaterial);
-        if (_lineValidMaterial  != null) Destroy(_lineValidMaterial);
-        if (_lineInvalidMaterial != null) Destroy(_lineInvalidMaterial);
-    }
-
-    // --- 内部ヘルパー ---
-
-    /// <summary>
-    /// StandardシェーダーのFadeモードを使って半透明マテリアルを動的生成する
-    /// </summary>
-    private static Material CreateTransparentMaterial(Color color)
-    {
-        var mat = new Material(Shader.Find("Standard"));
-        mat.color = color;
-        mat.SetFloat("_Mode",    2f);
-        mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
-        mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
-        mat.SetInt("_ZWrite",   0);
-        mat.DisableKeyword("_ALPHATEST_ON");
-        mat.EnableKeyword("_ALPHABLEND_ON");
-        mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-        mat.renderQueue = 3000;
-        return mat;
+        if (_rangeMesh    != null) Destroy(_rangeMesh);
+        if (_meshMaterial != null) Destroy(_meshMaterial);
     }
 }

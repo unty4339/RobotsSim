@@ -2,7 +2,8 @@
   "permissions": {
     "allow": [
       "mcp__unity-mcp__Unity_GetConsoleLogs",
-      "Bash(xargs grep *)"
+      "Bash(xargs grep *)",
+      "mcp__unity-mcp__Unity_Camera_Capture"
     ]
   }
 }

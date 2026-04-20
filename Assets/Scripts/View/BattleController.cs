@@ -19,8 +19,10 @@ public class BattleController : MonoBehaviour
 
     // --- ビュー ---
     private readonly Dictionary<string, UnitView> _unitViews = new Dictionary<string, UnitView>();
+    private readonly Dictionary<string, UnitLabelView> _unitLabelViews = new Dictionary<string, UnitLabelView>();
     private BattleUIManager _uiManager;
     private MovementRangeView _movementRangeView;
+    private Canvas _battleCanvas;
 
     // --- アセット ---
     private Material _defaultMaterial;
@@ -28,6 +30,7 @@ public class BattleController : MonoBehaviour
 
     // --- 状態 ---
     private BattleState _state = BattleState.PlayerTurn;
+    private bool _isAttackMode = false;
 
     // 地面平面（毎フレームのレイキャスト用。Y=0の水平面）
     private static readonly Plane _groundPlane = new Plane(Vector3.up, Vector3.zero);
@@ -44,6 +47,7 @@ public class BattleController : MonoBehaviour
         SetupScene();
         SetupCamera();
         SetupUI();
+        SetupUnitLabels();
         InitializeBattle();
 
         var rangeGO = new GameObject("MovementRangeView");
@@ -56,13 +60,19 @@ public class BattleController : MonoBehaviour
     {
         if (_state != BattleState.PlayerTurn) return;
 
-        // 左クリック: 攻撃
-        if (Mouse.current.leftButton.wasPressedThisFrame)
-            HandlePlayerClick();
+        var current = _battleManager.GetCurrentUnit() as MechData;
+        if (current == null) return;
+
+        if (_isAttackMode)
+        {
+            _movementRangeView.HidePreview();
+            if (Mouse.current.rightButton.wasPressedThisFrame)
+                HandleAttackModeRightClick(current);
+            return;
+        }
 
         // 移動入力は未移動ユニットのみ受け付ける
-        var current = _battleManager.GetCurrentUnit() as MechData;
-        if (current == null || current.HasMoved) return;
+        if (current.HasMoved) return;
 
         var (R, Smax, Smin) = MovementCalculator.ComputeLimits(current);
         var screenPos = Mouse.current.position.ReadValue();
@@ -73,17 +83,11 @@ public class BattleController : MonoBehaviour
             Vector3 worldHit    = ray.GetPoint(enter);
             Vector2 targetLocal = WorldToUnitLocal(current, worldHit);
 
-            // ホバープレビュー更新
-            _movementRangeView.UpdatePreview(targetLocal, R, Smax, Smin);
+            var (kappa, s) = _movementRangeView.UpdatePreview(targetLocal, R, Smax, Smin);
 
-            // 右クリック: 移動確定
-            if (Mouse.current.rightButton.wasPressedThisFrame)
+            if (Mouse.current.rightButton.wasPressedThisFrame && s > 0f)
             {
-                if (MovementCalculator.IsReachable(targetLocal, R, Smax, Smin,
-                    out float kappa, out float s))
-                {
-                    StartCoroutine(ExecutePlayerMove(current.UnitID, kappa, s));
-                }
+                StartCoroutine(ExecutePlayerMove(current.UnitID, kappa, s));
             }
         }
         else
@@ -176,7 +180,7 @@ public class BattleController : MonoBehaviour
         var go = CreateCube(displayName, position, new Vector3(1f, 2f, 1f), color);
         go.transform.rotation = Quaternion.Euler(0f, data.FacingAngle, 0f);
         var view = go.AddComponent<UnitView>();
-        view.Initialize(id, color, maxHP, armor, _fontAsset);
+        view.Initialize(id, color);
         _unitViews[id] = view;
     }
 
@@ -204,6 +208,14 @@ public class BattleController : MonoBehaviour
     /// </summary>
     private void SetupUI()
     {
+        // ボタン入力処理に必要なEventSystemを生成する（未存在の場合のみ）
+        if (FindObjectOfType<UnityEngine.EventSystems.EventSystem>() == null)
+        {
+            var esGO = new GameObject("EventSystem");
+            esGO.AddComponent<UnityEngine.EventSystems.EventSystem>();
+            esGO.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+        }
+
         var canvasGO = new GameObject("BattleCanvas");
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -213,13 +225,65 @@ public class BattleController : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920, 1080);
         canvasGO.AddComponent<GraphicRaycaster>();
 
+        _battleCanvas = canvas;
         _uiManager = new BattleUIManager();
         _uiManager.Initialize(canvas, _fontAsset);
+
+        _uiManager.OnAttackButtonClicked = () =>
+        {
+            if (_state != BattleState.PlayerTurn) return;
+            _isAttackMode = !_isAttackMode;
+            _uiManager.SetAttackButtonActive(_isAttackMode);
+            if (_isAttackMode)
+            {
+                _movementRangeView.HidePreview();
+                _uiManager.SetHintText("敵を右クリックして攻撃");
+            }
+            else
+            {
+                var mech = _battleManager.GetCurrentUnit() as MechData;
+                _uiManager.SetHintText(mech != null && !mech.HasMoved
+                    ? "右クリック: 移動 / 攻撃ボタン: 攻撃モードへ"
+                    : "攻撃ボタン: 攻撃モードへ");
+            }
+        };
+
+        _uiManager.OnEndTurnButtonClicked = () =>
+        {
+            if (_state != BattleState.PlayerTurn) return;
+            if (!_battleManager.CanEndTurn()) return;
+            _isAttackMode = false;
+            _uiManager.SetAttackButtonActive(false);
+            _battleManager.AdvanceTurn();
+            StartCurrentTurn();
+        };
     }
 
     // ==========================================================
     // バトル制御
     // ==========================================================
+
+    /// <summary>
+    /// 各ユニットのスクリーン追従ラベルをCanvasに生成する
+    /// </summary>
+    private void SetupUnitLabels()
+    {
+        foreach (var kvp in _unitViews)
+        {
+            var unit = _fieldData.GetUnit(kvp.Key);
+            Color teamColor = unit.Team == Team.Ally
+                ? new Color(0.6f, 0.88f, 1f)
+                : new Color(1f, 0.6f, 0.6f);
+
+            var labelGO = new GameObject($"UnitLabel_{kvp.Key}");
+            labelGO.AddComponent<RectTransform>();
+            labelGO.transform.SetParent(_battleCanvas.transform, false);
+            var label = labelGO.AddComponent<UnitLabelView>();
+            label.Initialize(kvp.Value.transform, unit.DisplayName, teamColor,
+                unit.MaxHP, unit.Armor, _fontAsset);
+            _unitLabelViews[kvp.Key] = label;
+        }
+    }
 
     /// <summary>
     /// バトルマネージャーと敵AIを初期化する
@@ -257,6 +321,8 @@ public class BattleController : MonoBehaviour
 
         // 行動パネル更新
         _uiManager.UpdateActionPanel(current, isPlayerTurn);
+        _isAttackMode = false;
+        _uiManager.SetAttackButtonActive(false);
 
         // 移動範囲表示とヒントテキスト制御
         _movementRangeView.HideRange();
@@ -264,7 +330,7 @@ public class BattleController : MonoBehaviour
         {
             var (R, Smax, Smin) = MovementCalculator.ComputeLimits(playerMech);
             _movementRangeView.ShowRange(playerMech.Position, playerMech.FacingAngle, R, Smax, Smin);
-            _uiManager.SetHintText("右クリック: 移動 / 敵クリック: 攻撃");
+            _uiManager.SetHintText("右クリック: 移動 / 攻撃ボタン: 攻撃モードへ");
         }
 
         if (!isPlayerTurn)
@@ -272,9 +338,9 @@ public class BattleController : MonoBehaviour
     }
 
     /// <summary>
-    /// マウスクリックでレイキャストし、敵ユニットに当たった場合に攻撃を実行する
+    /// 攻撃モード中の右クリックで敵ユニットを狙い攻撃する
     /// </summary>
-    private void HandlePlayerClick()
+    private void HandleAttackModeRightClick(MechData attacker)
     {
         var screenPos = Mouse.current.position.ReadValue();
         var ray = Camera.main.ScreenPointToRay(new Vector3(screenPos.x, screenPos.y, 0f));
@@ -286,8 +352,9 @@ public class BattleController : MonoBehaviour
         var clickedUnit = _fieldData.GetUnit(clickedView.UnitID);
         if (clickedUnit.Team != Team.Enemy || !clickedUnit.IsAlive) return;
 
-        var current = _battleManager.GetCurrentUnit();
-        StartCoroutine(ExecutePlayerAttack(current.UnitID, clickedUnit.UnitID));
+        _isAttackMode = false;
+        _uiManager.SetAttackButtonActive(false);
+        StartCoroutine(ExecutePlayerAttack(attacker.UnitID, clickedUnit.UnitID));
     }
 
     /// <summary>
@@ -307,9 +374,12 @@ public class BattleController : MonoBehaviour
         while (elapsed < duration)
         {
             float u = elapsed / duration;
-            (Vector3 worldPos, _) = MovementCalculator.EvaluateWorldPosition(unit, kappa, s, u);
+            (Vector3 worldPos, float worldAngleDeg) = MovementCalculator.EvaluateWorldPosition(unit, kappa, s, u);
             if (_unitViews.TryGetValue(unitID, out var v))
+            {
                 v.transform.position = worldPos;
+                v.transform.rotation = Quaternion.Euler(0f, worldAngleDeg, 0f);
+            }
             elapsed += Time.deltaTime;
             yield return null;
         }
@@ -325,8 +395,7 @@ public class BattleController : MonoBehaviour
         // データ更新（慣性=今ターンの移動距離）
         _battleManager.ExecuteMove(unitID, finalPos, finalAngle, s);
 
-        // ヒントを攻撃のみに更新
-        _uiManager.SetHintText("敵をクリックして攻撃");
+        _uiManager.SetHintText("攻撃ボタン: 攻撃モードへ");
 
         _state = BattleState.PlayerTurn;
     }
@@ -347,10 +416,15 @@ public class BattleController : MonoBehaviour
 
         var result = _battleManager.ExecuteAttack(attackerID, targetID);
         var target = _fieldData.GetUnit(targetID);
-        targetView?.UpdateDisplay(target.CurrentHP, target.MaxHP, target.CurrentArmor, target.Armor);
+        if (_unitLabelViews.TryGetValue(targetID, out var targetLabel))
+            targetLabel.UpdateDisplay(target.CurrentHP, target.MaxHP, target.CurrentArmor, target.Armor);
 
         if (!target.IsAlive)
+        {
             targetView?.OnUnitDestroyed();
+            if (_unitLabelViews.TryGetValue(targetID, out var deadLabel))
+                deadLabel.gameObject.SetActive(false);
+        }
 
         var battleResult = _battleManager.CheckVictory();
         if (battleResult.HasValue)
@@ -381,10 +455,15 @@ public class BattleController : MonoBehaviour
             yield return StartCoroutine(targetView.PlayDamageEffect());
 
         var result = _battleManager.ExecuteAttack(enemy.UnitID, target.UnitID);
-        targetView?.UpdateDisplay(target.CurrentHP, target.MaxHP, target.CurrentArmor, target.Armor);
+        if (_unitLabelViews.TryGetValue(target.UnitID, out var targetLabel))
+            targetLabel.UpdateDisplay(target.CurrentHP, target.MaxHP, target.CurrentArmor, target.Armor);
 
         if (!target.IsAlive)
+        {
             targetView?.OnUnitDestroyed();
+            if (_unitLabelViews.TryGetValue(target.UnitID, out var deadLabel))
+                deadLabel.gameObject.SetActive(false);
+        }
 
         var battleResult = _battleManager.CheckVictory();
         if (battleResult.HasValue)
